@@ -1,0 +1,134 @@
+const { store, getNextId } = require("../data/store");
+
+const ALLOWED_STATUSES = ["booked", "cancelled"];
+
+function getBookedQuantityForEvent(eventId, excludeTicketId = null) {
+  return store.tickets
+    .filter(
+      (t) =>
+        Number(t.eventId) === Number(eventId) &&
+        t.status === "booked" &&
+        (excludeTicketId === null || Number(t.id) !== Number(excludeTicketId))
+    )
+    .reduce((sum, t) => sum + Number(t.quantity), 0);
+}
+
+function validateTicketData({ userId, eventId, quantity, status }, excludeTicketId = null) {
+  if (
+    userId === undefined || userId === null || Number.isNaN(Number(userId)) ||
+    eventId === undefined || eventId === null || Number.isNaN(Number(eventId)) ||
+    quantity === undefined || quantity === null || !Number.isInteger(Number(quantity)) || Number(quantity) <= 0 ||
+    !status || typeof status !== "string" || !ALLOWED_STATUSES.includes(status)
+  ) {
+    return {
+      statusCode: 400,
+      error: "Required fields: 'userId' (number), 'eventId' (number), 'quantity' (positive integer), and 'status' ('booked' or 'cancelled').",
+    };
+  }
+
+  const numericUserId = Number(userId);
+  const numericEventId = Number(eventId);
+  const numericQuantity = Number(quantity);
+
+  const userExists = store.users.some((u) => Number(u.id) === numericUserId);
+  if (!userExists) {
+    return { statusCode: 400, error: `User with id ${numericUserId} does not exist.` };
+  }
+
+  const event = store.events.find((e) => Number(e.id) === numericEventId);
+  if (!event) {
+    return { statusCode: 400, error: `Event with id ${numericEventId} does not exist.` };
+  }
+
+  if (status === "booked") {
+    const currentlyBooked = getBookedQuantityForEvent(numericEventId, excludeTicketId);
+    if (currentlyBooked + numericQuantity > Number(event.capacity)) {
+      return {
+        statusCode: 400,
+        error: `Booking rejected: exceeds event capacity (${event.capacity}). Currently booked: ${currentlyBooked}, requested: ${numericQuantity}.`,
+      };
+    }
+  }
+
+  return null;
+}
+
+function getAllTickets(req, res) {
+  return res.status(200).json(store.tickets);
+}
+
+function getTicketById(req, res) {
+  const id = Number(req.params.id);
+  const ticket = store.tickets.find((t) => t.id === id);
+
+  if (!ticket) {
+    return res.status(404).json({ error: `Ticket with id ${req.params.id} not found.` });
+  }
+
+  return res.status(200).json(ticket);
+}
+
+function createTicket(req, res) {
+  const validation = validateTicketData(req.body);
+  if (validation) {
+    return res.status(validation.statusCode).json({ error: validation.error });
+  }
+
+  const { userId, eventId, quantity, status } = req.body;
+  const newTicket = {
+    id: getNextId(store.tickets),
+    userId: Number(userId),
+    eventId: Number(eventId),
+    quantity: Number(quantity),
+    status,
+  };
+
+  store.tickets.push(newTicket);
+  return res.status(201).json(newTicket);
+}
+
+function updateTicket(req, res) {
+  const id = Number(req.params.id);
+  const index = store.tickets.findIndex((t) => t.id === id);
+
+  if (index === -1) {
+    return res.status(404).json({ error: `Ticket with id ${req.params.id} not found.` });
+  }
+
+  const validation = validateTicketData(req.body, id);
+  if (validation) {
+    return res.status(validation.statusCode).json({ error: validation.error });
+  }
+
+  const { userId, eventId, quantity, status } = req.body;
+  const updatedTicket = {
+    id: store.tickets[index].id,
+    userId: Number(userId),
+    eventId: Number(eventId),
+    quantity: Number(quantity),
+    status,
+  };
+
+  store.tickets[index] = updatedTicket;
+  return res.status(200).json(updatedTicket);
+}
+
+function deleteTicket(req, res) {
+  const id = Number(req.params.id);
+  const index = store.tickets.findIndex((t) => t.id === id);
+
+  if (index === -1) {
+    return res.status(404).json({ error: `Ticket with id ${req.params.id} not found.` });
+  }
+
+  const [deletedTicket] = store.tickets.splice(index, 1);
+  return res.status(200).json({ message: "Ticket deleted.", ticket: deletedTicket });
+}
+
+module.exports = {
+  getAllTickets,
+  getTicketById,
+  createTicket,
+  updateTicket,
+  deleteTicket,
+};
